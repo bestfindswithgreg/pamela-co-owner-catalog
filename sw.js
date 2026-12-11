@@ -1,6 +1,6 @@
 // Pamela's Catalog service worker — app shell only.
 // NEVER caches Supabase API/auth responses or catalog data.
-const CACHE = "pamela-catalog-shell-v4";
+const CACHE = "pamela-catalog-shell-v5";
 const SHELL = ["./", "./index.html", "./admin.html", "./manifest.webmanifest", "./admin.webmanifest", "./favicon.ico", "./icons/icon-192.png", "./icons/icon-512.png"];
 
 self.addEventListener("install", (e) => {
