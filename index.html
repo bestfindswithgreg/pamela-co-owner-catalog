@@ -71,6 +71,8 @@ h2.cat{font-size:16px;margin:18px 0 4px}
 </div>
 <section id="shelves" class="card hidden" style="margin-top:14px"></section>
 <section id="seat-panel" class="card" style="margin-top:14px"></section>
+<div id="offlineBar" class="hidden" style="margin-top:12px;background:#fff3cd;border:1px solid #e6cf8a;border-radius:8px;padding:10px 12px;font-size:14px"></div>
+<div id="conflictBox"></div>
 <div id="msg2"></div><h2 id="sectionTitle" style="margin:14px 0 2px;font-size:18px">Live items</h2><div id="count"></div>
 <div class="grid" id="grid"></div>
 </section>
@@ -196,15 +198,168 @@ function boxHtml(){
     :"State the estimate basis (photo reference, maker spec, or comparable) and material/confidence — estimates are labeled estimated, never presented as measured.";
   return `<h2 class="cat">Calculated shipping — packed box (estimator)</h2><p class="note">${calc}</p><p class="note">${basisLine}</p><p class="note">${verdict}</p>`;
 }
-async function load(){
-  const {data,error}=await sb.from("pamela_catalog_items").select("*").order("name");
-  if(error){$("msg2").textContent="Could not load: "+error.message;return;}
-  items=data;
-  if(items.length===0){
-    const {data:flag}=await sb.from("pamela_catalog_access").select("access_enabled").eq("id",1).single();
-    if(flag&&flag.access_enabled===false)$("msg2").textContent="Catalog access is turned off right now. Your items are safe — check with Gregory.";
+
+/* ===== Offline (Dec 11, 2026): last-loaded catalog on this device,
+   edits queue and sync when back online. Access switch still governs:
+   an online check that finds access OFF purges the offline copy. ===== */
+const OFF_KEY="pamela-offline-v1", QUEUE_KEY="pamela-offline-queue-v1";
+let offlineMode=false, lastSyncedAt=null;
+const readJSON=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const writeJSON=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+const getQueue=()=>readJSON(QUEUE_KEY,[]);
+const setQueue=q=>{writeJSON(QUEUE_KEY,q);renderOfflineBar();};
+function saveSnapshot(){
+  const prev=readJSON(OFF_KEY,null);
+  // Never overwrite a good offline copy with an empty load.
+  if(items.length===0&&prev&&prev.items&&prev.items.length)return;
+  writeJSON(OFF_KEY,{items,savedAt:new Date().toISOString()});
+  lastSyncedAt=new Date().toISOString();
+}
+function purgeOffline(){
+  localStorage.removeItem(OFF_KEY);localStorage.removeItem(QUEUE_KEY);
+  if(navigator.serviceWorker&&navigator.serviceWorker.controller)
+    navigator.serviceWorker.controller.postMessage({type:"purge-offline"});
+}
+function fmtWhen(iso){return iso?new Date(iso).toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):"unknown";}
+function renderOfflineBar(){
+  const bar=$("offlineBar"), q=getQueue(), conflicts=q.filter(x=>x.conflict).length;
+  const pending=q.length-conflicts;
+  if(!offlineMode&&pending===0&&conflicts===0){bar.classList.add("hidden");bar.innerHTML="";return;}
+  bar.classList.remove("hidden");
+  let t="";
+  if(offlineMode)t="<strong>You're offline.</strong> Showing the catalog as of "+fmtWhen(lastSyncedAt)+". You can browse, search, and edit — changes save on this device and sync when you're back online. ";
+  if(pending)t=pending+" change"+(pending>1?"s":"")+" waiting to sync. ";
+  if(conflicts)t=conflicts+" change"+(conflicts>1?"s need":" needs")+" your choice below — nothing was overwritten.";
+  bar.innerHTML=t;
+  renderConflicts();
+}
+function renderConflicts(){
+  const q=getQueue().filter(x=>x.conflict);
+  $("conflictBox").innerHTML=q.map((x,i)=>{
+    const srv=items.find(it=>it.id===x.id);
+    return `<div class="card" style="margin-top:12px;border-color:#e6cf8a">
+    <strong>Two versions of “${(x.row.name||"item").replace(/</g,"&lt;")}”</strong>
+    <p class="note">You edited it offline, and it also changed online meanwhile. Both are kept. Online now: ${srv?money(srv.price_cents)+" · "+srv.status:"(gone)"}. Your offline edit: ${money(x.row.price_cents)} · ${x.row.status}.</p>
+    <button onclick="resolveConflict('${x.qid}',true)">Keep my offline edit</button>
+    <button class="secondary" onclick="resolveConflict('${x.qid}',false)">Keep the online version</button></div>`;
+  }).join("");
+}
+window.resolveConflict=async(qid,keepMine)=>{
+  let q=getQueue();const x=q.find(e=>e.qid===qid);if(!x)return;
+  if(keepMine){
+    const {error}=await sb.from("pamela_catalog_items")
+      .update({...x.row,dirty:true,updated_at:new Date().toISOString()}).eq("id",x.id);
+    if(error){alert("Could not save: "+error.message);return;}
   }
-  render();
+  setQueue(q.filter(e=>e.qid!==qid));
+  $("msg2").textContent=keepMine?"Your offline edit is saved.":"Kept the online version; offline edit discarded.";
+  load();
+};
+function queueEdit(op,id,row,baseUpdatedAt){
+  const q=getQueue();
+  // Coalesce repeated offline edits to the same item.
+  const ix=q.findIndex(e=>e.id===id&&!e.conflict);
+  const entry={qid:ix>=0?q[ix].qid:("q"+Date.now()+Math.random().toString(36).slice(2,7)),
+    op,id,row,baseUpdatedAt:ix>=0?q[ix].baseUpdatedAt:baseUpdatedAt,queuedAt:new Date().toISOString()};
+  if(ix>=0)q[ix]=entry;else q.push(entry);
+  setQueue(q);
+}
+function applyLocal(op,id,row){
+  if(op==="insert"){items.push({id,...row});}
+  else{const i=items.findIndex(it=>it.id===id);if(i>=0)items[i]={...items[i],...row};}
+  items.sort((a,b)=>(a.name||"").localeCompare(b.name||""));
+  saveSnapshot();render();renderOfflineBar();
+}
+let syncing=false;
+async function syncQueue(){
+  if(syncing||!navigator.onLine)return;
+  let q=getQueue().filter(e=>!e.conflict);
+  if(!q.length){renderOfflineBar();return;}
+  syncing=true;
+  try{
+    for(const entry of [...q]){
+      if(entry.op==="insert"){
+        const {data,error}=await sb.from("pamela_catalog_items")
+          .insert({...entry.row,dirty:true}).select().single();
+        if(error)throw error;
+        items=items.map(it=>it.id===entry.id?data:it);
+        setQueue(getQueue().filter(e=>e.qid!==entry.qid));
+      }else{
+        const {data:srv,error:fe}=await sb.from("pamela_catalog_items")
+          .select("updated_at").eq("id",entry.id).single();
+        if(fe)throw fe;
+        if(srv&&entry.baseUpdatedAt&&new Date(srv.updated_at)>new Date(entry.baseUpdatedAt)){
+          // Changed online while she edited offline: keep both, flag it.
+          const all=getQueue();const e2=all.find(e=>e.qid===entry.qid);
+          if(e2){e2.conflict=true;setQueue(all);}
+          continue;
+        }
+        const {error}=await sb.from("pamela_catalog_items")
+          .update({...entry.row,dirty:true,updated_at:new Date().toISOString()}).eq("id",entry.id);
+        if(error)throw error;
+        setQueue(getQueue().filter(e=>e.qid!==entry.qid));
+      }
+    }
+    saveSnapshot();
+    if(getQueue().length===0)$("msg2").textContent="All offline changes synced.";
+  }catch(e){/* still offline/flaky: queue stays for next try */}
+  syncing=false;renderOfflineBar();
+}
+function showOfflineSnapshot(){
+  const snap=readJSON(OFF_KEY,null);
+  if(!snap||!Array.isArray(snap.items))return false;
+  items=snap.items;lastSyncedAt=snap.savedAt;offlineMode=true;
+  $("auth").classList.add("hidden");$("app").classList.remove("hidden");
+  render();renderOfflineBar();
+  return true;
+}
+let warming=false;
+function warmPhotos(){
+  // Gently cache item photos in the background while online so they
+  // show offline. Skips metered/save-data connections.
+  if(warming||!navigator.onLine)return;
+  const c=navigator.connection;
+  if(c&&(c.saveData||/2g/.test(c.effectiveType||"")))return;
+  warming=true;
+  const urls=[...new Set(items.map(i=>i.photo_url).filter(Boolean))];
+  let i=0;
+  const next=()=>{
+    if(i>=urls.length||!navigator.onLine){warming=false;return;}
+    const img=new Image();img.onload=img.onerror=()=>setTimeout(next,60);
+    img.src=urls[i++];
+  };
+  setTimeout(next,1500);
+}
+window.addEventListener("online",()=>{offlineMode=false;renderOfflineBar();syncQueue().then(()=>load());});
+window.addEventListener("offline",()=>{offlineMode=true;renderOfflineBar();});
+window.addEventListener("load",()=>{if(!navigator.onLine)showOfflineSnapshot();});
+
+async function load(){
+  let data,error;
+  try{({data,error}=await sb.from("pamela_catalog_items").select("*").order("name"));}
+  catch(e){error=e;}
+  if(error){
+    if(showOfflineSnapshot())return;
+    $("msg2").textContent="Could not load: "+error.message;return;
+  }
+  // Access switch governs the offline copy too: OFF purges it here.
+  try{
+    const {data:flag}=await sb.from("pamela_catalog_access").select("access_enabled").eq("id",1).single();
+    if(flag&&flag.access_enabled===false){
+      purgeOffline();items=[];offlineMode=false;render();renderOfflineBar();
+      $("msg2").textContent="Catalog access is turned off right now. Your items are safe — check with Gregory.";
+      return;
+    }
+  }catch(e){}
+  offlineMode=false;
+  // Keep queued offline edits visible on top of fresh server data.
+  items=data;
+  for(const e of getQueue()){
+    if(e.op==="insert"&&!items.some(it=>it.id===e.id))items.push({id:e.id,...e.row});
+    else if(e.op==="update"){const i=items.findIndex(it=>it.id===e.id);if(i>=0)items[i]={...items[i],...e.row};}
+  }
+  items.sort((a,b)=>(a.name||"").localeCompare(b.name||""));
+  saveSnapshot();render();renderOfflineBar();warmPhotos();syncQueue();
 }
 const SECTIONS={listed:"Live items",sold:"Sold items",taken_down:"Taken down"};
 function render(){
@@ -252,10 +407,23 @@ $("editForm").addEventListener("submit",async e=>{
     packed_box:$("f_box").value.trim(),packed_weight_lb:$("f_weight").value===""?null:parseFloat($("f_weight").value),
     pickup_only:$("f_toobig").checked,estimate_basis:$("f_basis").value,material_confidence:$("f_conf").value,
     dirty:true,updated_at:new Date().toISOString()};
+  const saveOffline=()=>{
+    if(editing){queueEdit("update",editing.id,row,editing.updated_at||null);applyLocal("update",editing.id,row);}
+    else{const tid="offline-"+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+      queueEdit("insert",tid,row,null);applyLocal("insert",tid,row);}
+    $("editDlg").close();
+    $("msg2").textContent="Saved on this device — it will sync when you're back online.";
+  };
+  if(!navigator.onLine){saveOffline();return;}
   let error;
-  if(editing){({error}=await sb.from("pamela_catalog_items").update(row).eq("id",editing.id));}
-  else{({error}=await sb.from("pamela_catalog_items").insert(row));}
-  if(error){alert("Save failed: "+error.message);return;}
+  try{
+    if(editing){({error}=await sb.from("pamela_catalog_items").update(row).eq("id",editing.id));}
+    else{({error}=await sb.from("pamela_catalog_items").insert(row));}
+  }catch(e){saveOffline();return;}
+  if(error){
+    if(/fetch|network|load failed/i.test(error.message||"")){saveOffline();return;}
+    alert("Save failed: "+error.message);return;
+  }
   $("editDlg").close();$("msg2").textContent="Saved. It will sync to the shelves automatically.";load();
 });
 $("add").onclick=()=>openEdit(null);
@@ -271,12 +439,19 @@ $("signup").onclick=async()=>{
   if(error){$("msg").textContent=error.message;return;}
   $("msg").textContent=data.session?"Account created — you're signed in.":"Check your email to confirm, then sign in here.";
 };
-$("signout").onclick=()=>sb.auth.signOut();
+$("signout").onclick=()=>{purgeOffline();items=[];sb.auth.signOut();};
 sb.auth.onAuthStateChange((_e,session)=>{
-  $("auth").classList.toggle("hidden",!!session);
-  $("app").classList.toggle("hidden",!session);
-  $("who").textContent=session?session.user.email:"";
-  if(session)load();
+  if(session){
+    $("auth").classList.add("hidden");$("app").classList.remove("hidden");
+    $("who").textContent=session.user.email;load();
+  }else if(!navigator.onLine&&showOfflineSnapshot()){
+    // Offline open: session may not refresh without network; the
+    // last-loaded catalog on this device still opens. Edits queue.
+    $("who").textContent="offline";
+  }else{
+    $("auth").classList.remove("hidden");$("app").classList.add("hidden");
+    $("who").textContent="";
+  }
 });
 /* Thinking seat — Pamela-side helper, in-app only. Suggestions only;
    Apply fills the edit form, Pamela still taps Save herself. */
