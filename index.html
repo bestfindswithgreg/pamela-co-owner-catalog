@@ -64,13 +64,13 @@ h2.cat{font-size:16px;margin:18px 0 4px}
 <section id="app" class="hidden">
 <div class="toolbar">
 <input id="search" placeholder="Search items...">
-<select id="filter"><option value="">All statuses</option><option value="listed">Listed</option><option value="sold">Sold</option><option value="taken_down">Taken down</option></select>
+<select id="filter" aria-label="Catalog section"><option value="listed" selected>Live items</option><option value="sold">Sold items</option><option value="taken_down">Taken down</option></select>
 <button id="add">+ Add item</button>
 <button id="shelvesBtn" class="secondary">Shelves &amp; Lanes</button>
 <button id="signout" class="secondary">Sign out</button>
 </div>
 <section id="shelves" class="card hidden" style="margin-top:14px"></section>
-<div id="msg2"></div><div id="count"></div>
+<div id="msg2"></div><h2 id="sectionTitle" style="margin:14px 0 2px;font-size:18px">Live items</h2><div id="count"></div>
 <div class="grid" id="grid"></div>
 </section>
 </main>
@@ -205,14 +205,21 @@ async function load(){
   }
   render();
 }
+const SECTIONS={listed:"Live items",sold:"Sold items",taken_down:"Taken down"};
 function render(){
-  const q=$("search").value.toLowerCase(), f=$("filter").value;
-  const list=items.filter(i=>(!f||i.status===f)&&(!q||i.name.toLowerCase().includes(q)));
-  $("count").textContent=list.length+" of "+items.length+" items";
+  const q=$("search").value.toLowerCase(), f=$("filter").value||"listed";
+  // Section dropdown carries live counts; taken down is its own section, never mixed into sold.
+  for(const opt of $("filter").options){
+    opt.textContent=SECTIONS[opt.value]+" ("+items.filter(i=>i.status===opt.value).length+")";
+  }
+  $("sectionTitle").textContent=SECTIONS[f];
+  const inSection=items.filter(i=>i.status===f);
+  const list=inSection.filter(i=>!q||i.name.toLowerCase().includes(q));
+  $("count").textContent=list.length+" of "+inSection.length+" "+SECTIONS[f].toLowerCase();
   // Photo shows for every status — listed, sold, and taken down alike.
   $("grid").innerHTML=list.map(i=>`<div class="item">
     ${i.photo_url?`<img src="${i.photo_url}" alt="${i.name.replace(/"/g,"&quot;")}" loading="lazy" onerror="this.style.visibility='hidden'">`:`<img alt="">`}
-    <div class="body"><span class="badge ${i.status}">${i.status.replace("_"," ")}</span>
+    <div class="body"><span class="badge ${i.status}">${i.status==="listed"?"live":i.status.replace("_"," ")}</span>
     <h3>${i.name.replace(/</g,"&lt;")}</h3>
     <div class="price">${money(i.price_cents)}</div>
     <div class="floor">Floor: ${money(i.floor_cents)} · ${i.category||""}</div>
