@@ -80,6 +80,8 @@ h2.cat{font-size:16px;margin:18px 0 4px}
 <div class="row2"><div><label>Packed box L × W × H (inches)</label><input id="f_box" placeholder="e.g. 12x9x4"></div>
 <div><label>Packed weight (lb)</label><input id="f_weight" type="number" step="0.1" min="0"></div></div>
 <label><input type="checkbox" id="f_toobig" style="width:auto"> Too big / fragile to ship — local pickup only</label>
+<div class="row2"><div><label>Estimate basis (reference / spec source)</label><input id="f_basis" placeholder="e.g. hand in photo; maker spec; comparable listing"></div>
+<div><label>Material / confidence</label><input id="f_conf" placeholder="e.g. ceramic, medium"></div></div>
 <div id="buildup"></div>
 <p style="font-size:13px;color:#666">To take an item away, set Status to Sold or Taken down. Items are never deleted. Your changes sync to the shelves automatically.</p>
 </form></dialog>
@@ -137,6 +139,18 @@ function renderShelves(){
   <p class="note">Template: market-bear base + channel fees + $3 handling (separate) = shelf price; shelf price − fees − handling = net. *Buyer pays shelf price plus calculated postage on shipped channels.</p>`+
   SHELF_CATS.map(c=>`<h2 class="cat">${c.cat}</h2><table><tr><th>Channel</th><th>Channel fees</th><th>Handling (separate)</th><th>Shipping / pickup</th></tr>`+
     c.rows.map(r=>`<tr><td>${r.name}</td><td>${r.fee}</td><td>${r.handling}</td><td>${r.postage}${r.ship?"<br><span class=note>"+r.ship+"</span>":""}</td></tr>`).join("")+"</table>").join("")+
+  `<h2 class="cat">Calculated shipping — sizing the box with our estimator</h2>
+  <p>Packed dimensions and weight come from our weight &amp; dimension estimator, built on real products — never guessed:</p>
+  <ol>
+  <li><strong>Research first:</strong> exact item/model spec (manufacturer, then retailer/eBay item specifics). A verified spec wins; record the source and skip estimating that value. No exact spec → verified comparable, labeled as comparable.</li>
+  <li><strong>Photo scale:</strong> measure the item against a known reference in the same plane (hand, coin, ruler, soda can, door, known product). No reference → ask for a photo with one, or use the category standard (dinner plate 10–12 in, table lamp 12–18 in). Shoes scale from shoe size (men's US 15 ≈ 12.2 in foot, women's US 9 ≈ 9.9 in; +0.3 in sandal, +0.5 in closed shoe). Printed packaging dimensions are used exactly. Flat items: depth capped 1–1.5 in. Folded garments: halve laid-flat size. Top-down photo: no height from it. Three-quarter view: widen ranges ~½ in.</li>
+  <li><strong>Dimensions as a range</strong>, rounded to the nearest ½ in, cross-checked against item type.</li>
+  <li><strong>Weight:</strong> stated weight first; else volume × material density × calibrated factor — hollow ceramic/glass 0.65, thick pressed glass 1.0, solid resin/plastic 1.3, thin vinyl/film 0.5, layered fabric 0.6, footwear 0.9; small accessories use category standard (cotton cap 3–4 oz). Always labeled estimated, with range and confidence — never presented as measured.</li>
+  <li><strong>Packaging added:</strong> soft goods in poly mailer +1–3 oz; large flat in mailer +4–8 oz; small hard goods in box +8–16 oz; fragile glass/ceramic +12–20 oz padding. Packed box = item size plus padding on every side.</li>
+  <li><strong>Verify:</strong> check against an independent source. Range wider than ~25% or material unknown = low confidence → real scale weigh before shipping. eBay: use the high end of the weight range so the label covers it.</li>
+  <li><strong>Record the basis</strong> (reference, source, dimensions, material, range, confidence) with the listing so the number can be traced. Calibration factors were fit to a 10-product test (Nov 22, 2026) and keep being re-checked.</li>
+  </ol>
+  <p><strong>Too big = pickup-only still applies:</strong> if the estimated packed box exceeds a channel's label limits, or the item cannot pack safely, it does not ship — local pickup only on Facebook Marketplace and our store.</p>`+
   exampleTable(10)+exampleTable(25)+
   `<p class="note">* Shopify/Minicart exact payment rates unverified — examples use the Stripe figure. TikTok Shop fee unknown, not invented. Rounding to cents may move the net by a cent. Different shelf prices for the same item are correct: each shelf's fees differ and each market bears a different price.</p>`;
 }
@@ -165,7 +179,10 @@ function boxHtml(){
   const verdict=tooBig
     ? "<strong>Pickup-only:</strong> this item does not ship. List only where local pickup is allowed — Facebook Marketplace and our store (Shopify/Minicart pickup unverified). Keep it off eBay, Mercari, Depop, TikTok Shop, and Vinted."
     : "<strong>Shippable</strong> (once packed box + weight are entered and within the channel's label limits — verify per channel). Oversized/fragile items that cannot pack safely become pickup-only.";
-  return `<h2 class="cat">Calculated shipping — packed box</h2><p class="note">${calc}</p><p class="note">${verdict}</p>`;
+  const basis=($("f_basis")?.value||"").trim(), conf=($("f_conf")?.value||"").trim();
+  const basisLine=basis||conf?`Estimate basis: ${basis||"—"}${conf?" · "+conf:""}. Estimated, not measured — record basis with the listing; low confidence or range over ~25% means weigh on a real scale before shipping.`
+    :"State the estimate basis (photo reference, maker spec, or comparable) and material/confidence — estimates are labeled estimated, never presented as measured.";
+  return `<h2 class="cat">Calculated shipping — packed box (estimator)</h2><p class="note">${calc}</p><p class="note">${basisLine}</p><p class="note">${verdict}</p>`;
 }
 async function load(){
   const {data,error}=await sb.from("pamela_catalog_items").select("*").order("name");
@@ -218,7 +235,7 @@ $("editForm").addEventListener("submit",async e=>{
 });
 $("add").onclick=()=>openEdit(null);
 $("shelvesBtn").onclick=()=>{renderShelves();$("shelves").classList.toggle("hidden");};
-$("f_price").oninput=renderBuildup;$("f_floor").oninput=renderBuildup;$("f_box").oninput=renderBuildup;$("f_weight").oninput=renderBuildup;$("f_toobig").onchange=renderBuildup;
+$("f_price").oninput=renderBuildup;$("f_floor").oninput=renderBuildup;$("f_box").oninput=renderBuildup;$("f_weight").oninput=renderBuildup;$("f_toobig").onchange=renderBuildup;$("f_basis").oninput=renderBuildup;$("f_conf").oninput=renderBuildup;
 $("search").oninput=render;$("filter").onchange=render;
 $("signin").onclick=async()=>{
   const {error}=await sb.auth.signInWithPassword({email:$("email").value.trim(),password:$("password").value});
