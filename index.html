@@ -79,8 +79,9 @@ function render(){
   const q=$("search").value.toLowerCase(), f=$("filter").value;
   const list=items.filter(i=>(!f||i.status===f)&&(!q||i.name.toLowerCase().includes(q)));
   $("count").textContent=list.length+" of "+items.length+" items";
+  // Photo shows for every status — listed, sold, and taken down alike.
   $("grid").innerHTML=list.map(i=>`<div class="item">
-    ${i.photo_url?`<img src="${i.photo_url}" alt="">`:`<img alt="">`}
+    ${i.photo_url?`<img src="${i.photo_url}" alt="${i.name.replace(/"/g,"&quot;")}" loading="lazy" onerror="this.style.visibility='hidden'">`:`<img alt="">`}
     <div class="body"><span class="badge ${i.status}">${i.status.replace("_"," ")}</span>
     <h3>${i.name.replace(/</g,"&lt;")}</h3>
     <div class="price">${money(i.price_cents)}</div>
