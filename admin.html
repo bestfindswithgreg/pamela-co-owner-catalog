@@ -68,6 +68,7 @@ button.secondary{background:#eee;color:#222}
 <p class="note" id="explain"></p>
 <div id="msg2"></div>
 <button id="signout" class="secondary">Sign out</button>
+<section id="seat-panel" style="margin-top:18px;border-top:1px solid #e3d9cc;padding-top:14px"></section>
 </section>
 </main>
 <script>
@@ -106,10 +107,23 @@ $("signup").onclick=async()=>{
   $("msg").textContent=data.session?"Account created — you're signed in.":"Check your email to confirm, then sign in here.";
 };
 $("signout").onclick=()=>sb.auth.signOut();
+/* Thinking seat — JJ seat on Gregory's side. Read-only over catalog
+   data (gregory_read_items policy); suggestions only, changes nothing. */
+let seatItems=[],seatAccess=null;
+const _show=show;
+show=function(on){seatAccess=on;_show(on);};
+async function loadSeatItems(){
+  const {data,error}=await sb.from("pamela_catalog_items").select("*").order("name");
+  if(!error&&data)seatItems=data;
+}
+window.SEAT_CONFIG={name:"JJ",role:"jj-seat",
+  getItems:()=>seatItems,getAccess:()=>seatAccess};
 sb.auth.onAuthStateChange((_e,session)=>{
   $("auth").classList.toggle("hidden",!!session);
   $("app").classList.toggle("hidden",!session);
   $("who").textContent=session?session.user.email:"";
-  if(session)loadFlag();
+  if(session){loadFlag();loadSeatItems();}
 });
-</script></body></html>
+</script>
+<script src="seat.js"></script>
+</body></html>
