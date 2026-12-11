@@ -70,6 +70,7 @@ h2.cat{font-size:16px;margin:18px 0 4px}
 <button id="signout" class="secondary">Sign out</button>
 </div>
 <section id="shelves" class="card hidden" style="margin-top:14px"></section>
+<section id="seat-panel" class="card" style="margin-top:14px"></section>
 <div id="msg2"></div><h2 id="sectionTitle" style="margin:14px 0 2px;font-size:18px">Live items</h2><div id="count"></div>
 <div class="grid" id="grid"></div>
 </section>
@@ -277,4 +278,12 @@ sb.auth.onAuthStateChange((_e,session)=>{
   $("who").textContent=session?session.user.email:"";
   if(session)load();
 });
-</script></body></html>
+/* Thinking seat — Pamela-side helper, in-app only. Suggestions only;
+   Apply fills the edit form, Pamela still taps Save herself. */
+window.SEAT_CONFIG={name:"Catalog Helper",role:"pamela-helper",
+  getItems:()=>items,
+  onApply:a=>{openEdit(a.itemId);$("f_name").value=a.title;$("f_description").value=a.description;
+    $("msg2").textContent="Suggestion filled in — review it, then Save changes.";}};
+</script>
+<script src="seat.js"></script>
+</body></html>
