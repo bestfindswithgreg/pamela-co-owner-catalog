@@ -146,7 +146,12 @@ function renderBuildup(){
 async function load(){
   const {data,error}=await sb.from("pamela_catalog_items").select("*").order("name");
   if(error){$("msg2").textContent="Could not load: "+error.message;return;}
-  items=data; render();
+  items=data;
+  if(items.length===0){
+    const {data:flag}=await sb.from("pamela_catalog_access").select("access_enabled").eq("id",1).single();
+    if(flag&&flag.access_enabled===false)$("msg2").textContent="Catalog access is turned off right now. Your items are safe — check with Gregory.";
+  }
+  render();
 }
 function render(){
   const q=$("search").value.toLowerCase(), f=$("filter").value;
