@@ -66,6 +66,8 @@ button.secondary{background:#eee;color:#222}
 <div id="state">…</div>
 <label class="switch"><input type="checkbox" id="toggle" disabled><span class="slider"></span></label>
 <p class="note" id="explain"></p>
+<div id="offlineBar" class="hidden" style="margin:10px 0;background:#fff3cd;border:1px solid #e6cf8a;border-radius:8px;padding:10px 12px;font-size:14px;text-align:left"></div>
+<div id="counts" class="note"></div>
 <div id="msg2"></div>
 <button id="signout" class="secondary">Sign out</button>
 <section id="seat-panel" style="margin-top:18px;border-top:1px solid #e3d9cc;padding-top:14px"></section>
@@ -82,19 +84,91 @@ function show(on){
     ?"Pamela can sign in and work her catalog. Flip the switch to turn her access off."
     :"Pamela signs in and sees nothing. Her items and edits are safe — flip the switch to turn her access back on.";
 }
+
+/* ===== Offline (Dec 11, 2026): last known state + counts on this
+   device, labeled with last-synced time. Flipping offline queues the
+   change; it applies only when the server confirms back online. ===== */
+const AOFF_KEY="access-switch-offline-v1", AQUEUE_KEY="access-switch-queue-v1";
+let aOffline=false, aLastSynced=null, aCounts=null, aKnownOn=null;
+const aRead=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const aWrite=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+function aFmt(iso){return iso?new Date(iso).toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):"unknown";}
+function aRenderBar(){
+  const bar=$("offlineBar"), pending=aRead(AQUEUE_KEY,null);
+  if(!aOffline&&pending==null){bar.classList.add("hidden");bar.innerHTML="";}
+  else{
+    bar.classList.remove("hidden");
+    bar.innerHTML=(aOffline?"<strong>You're offline.</strong> Showing last known state as of "+aFmt(aLastSynced)+". ":"")
+      +(pending!=null?"Switch change to <strong>"+(pending?"ON":"OFF")+"</strong> is queued on this device — it applies when you're back online and the server confirms. Pamela's access has <strong>not</strong> changed yet.":"");
+  }
+  $("counts").textContent=aCounts
+    ?"Catalog: "+aCounts.listed+" live · "+aCounts.sold+" sold · "+aCounts.taken_down+" taken down"
+      +(aOffline?" (as of "+aFmt(aLastSynced)+")":"")
+    :"";
+}
+function aSaveSnapshot(){
+  const prev=aRead(AOFF_KEY,null)||{};
+  // Never overwrite last known state with unknowns.
+  aWrite(AOFF_KEY,{on:aKnownOn!=null?aKnownOn:prev.on,
+    counts:aCounts||prev.counts,savedAt:new Date().toISOString()});
+  aLastSynced=new Date().toISOString();
+}
+function aShowSnapshot(){
+  const s=aRead(AOFF_KEY,null);
+  if(!s||s.on==null)return false;
+  aKnownOn=s.on;aCounts=s.counts;aLastSynced=s.savedAt;aOffline=true;
+  $("auth").classList.add("hidden");$("app").classList.remove("hidden");
+  show(s.on);$("toggle").disabled=false;aRenderBar();
+  return true;
+}
+async function aSyncQueue(){
+  const pending=aRead(AQUEUE_KEY,null);
+  if(pending==null||!navigator.onLine)return;
+  const {data,error}=await sb.from("pamela_catalog_access")
+    .update({access_enabled:pending,updated_at:new Date().toISOString(),updated_by:"admin-switch-offline-queue"})
+    .eq("id",1).select("access_enabled").single();
+  if(error||!data){$("msg2").textContent="Queued switch change could not apply yet: "+(error?error.message:"no row updated");return;}
+  localStorage.removeItem(AQUEUE_KEY);
+  aKnownOn=data.access_enabled;show(data.access_enabled);aSaveSnapshot();aRenderBar();
+  $("msg2").textContent="Back online — queued change applied. Pamela's access is "+(data.access_enabled?"ON.":"OFF.");
+}
+window.addEventListener("online",()=>{aOffline=false;aRenderBar();aSyncQueue().then(()=>{loadFlag();loadSeatItems();});});
+window.addEventListener("offline",()=>{aOffline=true;aRenderBar();});
+window.addEventListener("load",()=>{if(!navigator.onLine)aShowSnapshot();});
+
 async function loadFlag(){
-  const {data,error}=await sb.from("pamela_catalog_access").select("access_enabled").eq("id",1).single();
-  if(error||!data){$("msg2").textContent="This switch only works for Gregory's store email. "+(error?error.message:"");$("toggle").disabled=true;return;}
-  show(data.access_enabled);$("toggle").disabled=false;
+  let data,error;
+  try{({data,error}=await sb.from("pamela_catalog_access").select("access_enabled").eq("id",1).single());}
+  catch(e){error=e;}
+  if(error||!data){
+    if(aShowSnapshot())return;
+    $("msg2").textContent="This switch only works for Gregory's store email. "+(error?error.message:"");$("toggle").disabled=true;return;
+  }
+  aOffline=false;aKnownOn=data.access_enabled;
+  const pending=aRead(AQUEUE_KEY,null);
+  show(pending!=null?pending:data.access_enabled);
+  $("toggle").disabled=false;aSaveSnapshot();aRenderBar();
+  if(pending!=null)aSyncQueue();
 }
 $("toggle").addEventListener("change",async e=>{
-  const on=e.target.checked;$("toggle").disabled=true;$("msg2").textContent="Saving…";
-  const {data,error}=await sb.from("pamela_catalog_access")
+  const on=e.target.checked;
+  const queueIt=()=>{
+    aWrite(AQUEUE_KEY,on);aOffline=true;show(on);aRenderBar();
+    $("msg2").textContent="Offline — change queued on this device. Pamela's access changes only when you're back online and the server confirms.";
+  };
+  if(!navigator.onLine){queueIt();return;}
+  $("toggle").disabled=true;$("msg2").textContent="Saving…";
+  let data,error;
+  try{({data,error}=await sb.from("pamela_catalog_access")
     .update({access_enabled:on,updated_at:new Date().toISOString(),updated_by:"admin-switch"})
-    .eq("id",1).select("access_enabled").single();
+    .eq("id",1).select("access_enabled").single());}
+  catch(err){$("toggle").disabled=false;queueIt();return;}
   $("toggle").disabled=false;
-  if(error||!data){$("msg2").textContent="Could not save: "+(error?error.message:"no row updated");loadFlag();return;}
-  show(data.access_enabled);
+  if(error||!data){
+    if(error&&/fetch|network|load failed/i.test(error.message||"")){queueIt();return;}
+    $("msg2").textContent="Could not save: "+(error?error.message:"no row updated");loadFlag();return;
+  }
+  aKnownOn=data.access_enabled;show(data.access_enabled);aSaveSnapshot();aRenderBar();
   $("msg2").textContent=data.access_enabled?"Pamela's access is ON.":"Pamela's access is OFF.";
 });
 $("signin").onclick=async()=>{
@@ -106,23 +180,36 @@ $("signup").onclick=async()=>{
   if(error){$("msg").textContent=error.message;return;}
   $("msg").textContent=data.session?"Account created — you're signed in.":"Check your email to confirm, then sign in here.";
 };
-$("signout").onclick=()=>sb.auth.signOut();
+$("signout").onclick=()=>{localStorage.removeItem(AOFF_KEY);localStorage.removeItem(AQUEUE_KEY);sb.auth.signOut();};
 /* Thinking seat — JJ seat on Gregory's side. Read-only over catalog
    data (gregory_read_items policy); suggestions only, changes nothing. */
 let seatItems=[],seatAccess=null;
 const _show=show;
 show=function(on){seatAccess=on;_show(on);};
 async function loadSeatItems(){
-  const {data,error}=await sb.from("pamela_catalog_items").select("*").order("name");
-  if(!error&&data)seatItems=data;
+  let data,error;
+  try{({data,error}=await sb.from("pamela_catalog_items").select("*").order("name"));}
+  catch(e){error=e;}
+  if(!error&&data){
+    seatItems=data;
+    aCounts={listed:data.filter(i=>i.status==="listed").length,
+             sold:data.filter(i=>i.status==="sold").length,
+             taken_down:data.filter(i=>i.status==="taken_down").length};
+    aSaveSnapshot();aRenderBar();
+  }
 }
 window.SEAT_CONFIG={name:"JJ",role:"jj-seat",
   getItems:()=>seatItems,getAccess:()=>seatAccess};
 sb.auth.onAuthStateChange((_e,session)=>{
-  $("auth").classList.toggle("hidden",!!session);
-  $("app").classList.toggle("hidden",!session);
-  $("who").textContent=session?session.user.email:"";
-  if(session){loadFlag();loadSeatItems();}
+  if(session){
+    $("auth").classList.add("hidden");$("app").classList.remove("hidden");
+    $("who").textContent=session.user.email;loadFlag();loadSeatItems();
+  }else if(!navigator.onLine&&aShowSnapshot()){
+    $("who").textContent="offline";
+  }else{
+    $("auth").classList.remove("hidden");$("app").classList.add("hidden");
+    $("who").textContent="";
+  }
 });
 </script>
 <script src="seat.js"></script>
