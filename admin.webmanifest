@@ -1,0 +1,1 @@
+{"background_color":"#faf7f2","display":"standalone","icons":[{"purpose":"any maskable","sizes":"192x192","src":"icons/icon-192.png","type":"image/png"},{"purpose":"any maskable","sizes":"512x512","src":"icons/icon-512.png","type":"image/png"}],"name":"Pamela's Catalog Access Switch","scope":"./","short_name":"Access Switch","start_url":"./admin.html","theme_color":"#3b2f2f"}
