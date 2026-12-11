@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pamela's Co-Owner Catalog — Magic City Melting Pot</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;background:#faf7f2;color:#222}
+header{background:#3b2f2f;color:#fff;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+h1{font-size:19px;margin:0}
+main{max-width:1100px;margin:0 auto;padding:16px}
+.card{background:#fff;border:1px solid #e3d9cc;border-radius:10px;padding:16px}
+input,select,textarea{width:100%;padding:9px;border:1px solid #ccc;border-radius:6px;box-sizing:border-box;font:inherit}
+label{font-size:13px;font-weight:600;display:block;margin:10px 0 4px}
+button{background:#7a4a21;color:#fff;border:0;padding:10px 16px;border-radius:6px;cursor:pointer;font:inherit}
+button.secondary{background:#eee;color:#222}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px;margin-top:14px}
+.item{background:#fff;border:1px solid #e3d9cc;border-radius:10px;overflow:hidden}
+.item img{width:100%;height:170px;object-fit:cover;background:#eee}
+.item .body{padding:10px}
+.item h3{font-size:15px;margin:0 0 6px}
+.price{font-weight:700}.floor{color:#777;font-size:13px}
+.badge{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;background:#e6f4ea}
+.badge.sold{background:#f6e0e0}.badge.taken_down{background:#eee}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap}.toolbar input{flex:2}.toolbar select{flex:1}
+dialog{border:0;border-radius:12px;max-width:560px;width:94vw;max-height:92vh;overflow:auto}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#msg{margin:10px 0;color:#7a4a21;font-weight:600}
+.hidden{display:none}
+</style></head><body>
+<header><h1>Pamela's Co-Owner Catalog</h1><span id="who"></span></header>
+<main>
+<section id="auth" class="card">
+<h2>Sign in</h2>
+<p>This catalog is private. Sign in with Pamela's email. First time here? Choose "Create my password" and set your own password — nobody else sees it.</p>
+<label>Email</label><input id="email" type="email" value="pwinfrey1974@gmail.com" autocomplete="email">
+<label>Password</label><input id="password" type="password" autocomplete="current-password">
+<div id="msg"></div>
+<button id="signin">Sign in</button>
+<button id="signup" class="secondary">Create my password (first time)</button>
+</section>
+<section id="app" class="hidden">
+<div class="toolbar">
+<input id="search" placeholder="Search items...">
+<select id="filter"><option value="">All statuses</option><option value="listed">Listed</option><option value="sold">Sold</option><option value="taken_down">Taken down</option></select>
+<button id="add">+ Add item</button>
+<button id="signout" class="secondary">Sign out</button>
+</div>
+<div id="msg2"></div><div id="count"></div>
+<div class="grid" id="grid"></div>
+</section>
+</main>
+<dialog id="editDlg"><form method="dialog" id="editForm">
+<h2 id="editTitle">Edit item</h2>
+<label>Name</label><input id="f_name">
+<div class="row2"><div><label>Category</label><input id="f_category"></div>
+<div><label>Status</label><select id="f_status"><option value="listed">Listed</option><option value="sold">Sold</option><option value="taken_down">Taken down</option></select></div></div>
+<div class="row2"><div><label>Price ($)</label><input id="f_price" type="number" step="0.01" min="0"></div>
+<div><label>Floor — lowest you'll take ($, private)</label><input id="f_floor" type="number" step="0.01" min="0"></div></div>
+<label>Description / descriptors</label><textarea id="f_description" rows="4"></textarea>
+<label>Notes</label><textarea id="f_notes" rows="2"></textarea>
+<div class="row2"><div><label>Brand</label><input id="f_brand"></div><div><label>Size</label><input id="f_size"></div></div>
+<div class="row2"><div><label>Color</label><input id="f_color"></div><div><label>Condition</label><input id="f_condition"></div></div>
+<label>Photo link</label><input id="f_photo">
+<div style="margin-top:14px;display:flex;gap:8px"><button type="submit">Save changes</button>
+<button type="button" class="secondary" onclick="document.getElementById('editDlg').close()">Cancel</button></div>
+<p style="font-size:13px;color:#666">To take an item away, set Status to Sold or Taken down. Items are never deleted. Your changes sync to the shelves automatically.</p>
+</form></dialog>
+<script>
+const sb = supabase.createClient("https://qcdirzfwtwhizvfralxg.supabase.co","sb_publishable_szAYbTAQtqshJrGvIj0evg_pQoNBlG9");
+let items=[], editing=null;
+const $=id=>document.getElementById(id);
+const money=c=>c==null?"—":"$"+(c/100).toFixed(2);
+async function load(){
+  const {data,error}=await sb.from("pamela_catalog_items").select("*").order("name");
+  if(error){$("msg2").textContent="Could not load: "+error.message;return;}
+  items=data; render();
+}
+function render(){
+  const q=$("search").value.toLowerCase(), f=$("filter").value;
+  const list=items.filter(i=>(!f||i.status===f)&&(!q||i.name.toLowerCase().includes(q)));
+  $("count").textContent=list.length+" of "+items.length+" items";
+  $("grid").innerHTML=list.map(i=>`<div class="item">
+    ${i.photo_url?`<img src="${i.photo_url}" alt="">`:`<img alt="">`}
+    <div class="body"><span class="badge ${i.status}">${i.status.replace("_"," ")}</span>
+    <h3>${i.name.replace(/</g,"&lt;")}</h3>
+    <div class="price">${money(i.price_cents)}</div>
+    <div class="floor">Floor: ${money(i.floor_cents)} · ${i.category||""}</div>
+    <button style="margin-top:8px" onclick="openEdit('${i.id}')">Edit</button></div></div>`).join("");
+}
+window.openEdit=id=>{
+  editing=items.find(i=>i.id===id)||null;
+  $("editTitle").textContent=editing?"Edit item":"Add item";
+  const v=(k,d="")=>editing?(editing[k]??d):d;
+  $("f_name").value=v("name");$("f_category").value=v("category");$("f_status").value=v("status","listed");
+  $("f_price").value=editing&&editing.price_cents!=null?editing.price_cents/100:"";
+  $("f_floor").value=editing&&editing.floor_cents!=null?editing.floor_cents/100:"";
+  $("f_description").value=v("description");$("f_notes").value=v("notes");
+  $("f_brand").value=v("brand");$("f_size").value=v("size");$("f_color").value=v("color");
+  $("f_condition").value=v("condition");$("f_photo").value=v("photo_url");
+  $("editDlg").showModal();
+};
+$("editForm").addEventListener("submit",async e=>{
+  e.preventDefault();
+  const cents=id=>$(id).value===""?null:Math.round(parseFloat($(id).value)*100);
+  const row={name:$("f_name").value.trim(),category:$("f_category").value.trim(),status:$("f_status").value,
+    price_cents:cents("f_price"),floor_cents:cents("f_floor"),description:$("f_description").value,
+    notes:$("f_notes").value,brand:$("f_brand").value,size:$("f_size").value,color:$("f_color").value,
+    condition:$("f_condition").value,photo_url:$("f_photo").value.trim(),dirty:true,updated_at:new Date().toISOString()};
+  let error;
+  if(editing){({error}=await sb.from("pamela_catalog_items").update(row).eq("id",editing.id));}
+  else{({error}=await sb.from("pamela_catalog_items").insert(row));}
+  if(error){alert("Save failed: "+error.message);return;}
+  $("editDlg").close();$("msg2").textContent="Saved. It will sync to the shelves automatically.";load();
+});
+$("add").onclick=()=>openEdit(null);
+$("search").oninput=render;$("filter").onchange=render;
+$("signin").onclick=async()=>{
+  const {error}=await sb.auth.signInWithPassword({email:$("email").value.trim(),password:$("password").value});
+  if(error)$("msg").textContent=error.message;
+};
+$("signup").onclick=async()=>{
+  const {data,error}=await sb.auth.signUp({email:$("email").value.trim(),password:$("password").value});
+  if(error){$("msg").textContent=error.message;return;}
+  $("msg").textContent=data.session?"Account created — you're signed in.":"Check your email to confirm, then sign in here.";
+};
+$("signout").onclick=()=>sb.auth.signOut();
+sb.auth.onAuthStateChange((_e,session)=>{
+  $("auth").classList.toggle("hidden",!!session);
+  $("app").classList.toggle("hidden",!session);
+  $("who").textContent=session?session.user.email:"";
+  if(session)load();
+});
+</script></body></html>
