@@ -77,6 +77,9 @@ h2.cat{font-size:16px;margin:18px 0 4px}
 <label>Photo link</label><input id="f_photo">
 <div style="margin-top:14px;display:flex;gap:8px"><button type="submit">Save changes</button>
 <button type="button" class="secondary" onclick="document.getElementById('editDlg').close()">Cancel</button></div>
+<div class="row2"><div><label>Packed box L × W × H (inches)</label><input id="f_box" placeholder="e.g. 12x9x4"></div>
+<div><label>Packed weight (lb)</label><input id="f_weight" type="number" step="0.1" min="0"></div></div>
+<label><input type="checkbox" id="f_toobig" style="width:auto"> Too big / fragile to ship — local pickup only</label>
 <div id="buildup"></div>
 <p style="font-size:13px;color:#666">To take an item away, set Status to Sold or Taken down. Items are never deleted. Your changes sync to the shelves automatically.</p>
 </form></dialog>
@@ -88,17 +91,17 @@ const money=c=>c==null?"—":"$"+(c/100).toFixed(2);
 // Shelf/lane categories (Dec 11, 2026). Fees on file only; unknown stays unknown.
 const SHELF_CATS=[
  {cat:"Own store shelves — we control the shelf",rows:[
-  {name:"Store (Cloudflare + Vercel)",fee:"Stripe 2.9% + $0.30 where card payment is used",handling:"In price if charged",postage:"Buyer-paid / pickup",pct:0.029,fixed:0.30},
-  {name:"Shopify",fee:"Payment fee as configured — exact rate unverified; example uses Stripe figure",handling:"In price if charged",postage:"Buyer-paid",pct:0.029,fixed:0.30,approx:true},
-  {name:"Minicart",fee:"Payment fee as configured — exact rate unverified; example uses Stripe figure",handling:"In price if charged",postage:"Buyer-paid",pct:0.029,fixed:0.30,approx:true}]},
+  {name:"Store (Cloudflare + Vercel)",fee:"Stripe 2.9% + $0.30 where card payment is used",handling:"$3 separate line, folded into price (no separate field)",postage:"Calculated shipping (packed box) or local pickup",pickup:true,ship:"Calculated: packed L×W×H + weight; buyer pays postage",pct:0.029,fixed:0.30},
+  {name:"Shopify",fee:"Payment fee as configured — exact rate unverified; example uses Stripe figure",handling:"$3 separate line, folded into price (no separate field)",postage:"Calculated shipping (packed box); local pickup unverified",pickup:"unverified",ship:"Calculated: packed L×W×H + weight; buyer pays postage",pct:0.029,fixed:0.30,approx:true},
+  {name:"Minicart",fee:"Payment fee as configured — exact rate unverified; example uses Stripe figure",handling:"$3 separate line, folded into price (no separate field)",postage:"Calculated shipping (packed box); local pickup unverified",pickup:"unverified",ship:"Calculated: packed L×W×H + weight; buyer pays postage",pct:0.029,fixed:0.30,approx:true}]},
  {cat:"Pickup marketplace — local, no shipping",rows:[
-  {name:"Facebook Marketplace",fee:"No seller fee",handling:"None",postage:"Pickup / meetup",pct:0,fixed:0}]},
+  {name:"Facebook Marketplace",fee:"No seller fee",handling:"$3 separate line, folded into price (no separate field)",postage:"Local pickup / meetup only in this template",pickup:true,ship:"Pickup-only channel — no shipping box needed",pct:0,fixed:0}]},
  {cat:"Shipped marketplaces — buyer pays postage",rows:[
-  {name:"eBay",fee:"13.6% + $0.40",handling:"$3 in Handling Cost field, buyer pays on top; no field = $3 in price",postage:"Buyer-paid",pct:0.136,fixed:0.40,handlingField:3},
-  {name:"Mercari",fee:"10%",handling:"In price if charged",postage:"Buyer-paid",pct:0.10,fixed:0},
-  {name:"Depop",fee:"0% seller fee + 3.3% + $0.45 payment",handling:"In price if charged",postage:"Buyer-paid",pct:0.033,fixed:0.45},
-  {name:"TikTok Shop",fee:"Unknown — not on file",handling:"Unknown",postage:"Buyer-paid (unverified)",pct:null,fixed:null},
-  {name:"Vinted",fee:"No seller fee",handling:"In price if charged",postage:"Buyer-paid",pct:0,fixed:0}]},
+  {name:"eBay",fee:"13.6% + $0.40",handling:"$3 separate — in the Handling Cost field, buyer pays on top; no field = folded into price",postage:"Calculated shipping: packed L×W×H + weight in listing fields; buyer pays postage",pickup:false,ship:"Calculated shipping fields: package type, weight, L×W×H",pct:0.136,fixed:0.40,handlingField:3},
+  {name:"Mercari",fee:"10%",handling:"$3 separate line, folded into price (no separate field)",postage:"Calculated shipping by packed weight/size; buyer pays postage",pickup:false,ship:"Enter packed weight + L×W×H for label calculation",pct:0.10,fixed:0},
+  {name:"Depop",fee:"0% seller fee + 3.3% + $0.45 payment",handling:"$3 separate line, folded into price (no separate field)",postage:"Calculated shipping by packed weight/size; buyer pays postage",pickup:false,ship:"Enter packed weight + L×W×H for shipping calculation",pct:0.033,fixed:0.45},
+  {name:"TikTok Shop",fee:"Unknown — not on file",handling:"$3 separate line — field availability unknown",postage:"Calculated shipping (packed box), unverified; buyer pays postage (unverified)",pickup:false,ship:"Packed L×W×H + weight required; fields unverified",pct:null,fixed:null},
+  {name:"Vinted",fee:"No seller fee",handling:"$3 separate line, folded into price (no separate field)",postage:"Calculated shipping by packed weight/size; buyer pays postage",pickup:false,ship:"Enter packed weight + L×W×H for label calculation",pct:0,fixed:0}]},
  {cat:"Social / video promo lanes — no shelf price",rows:[
   {name:"TikTok · Facebook · YouTube · Instagram",fee:"No seller fee on the post",handling:"—",postage:"—",pct:null,fixed:null,promo:true}]},
  {cat:"Affiliate lane — other people's products",rows:[
@@ -106,27 +109,34 @@ const SHELF_CATS=[
 ];
 const ALL_SHELVES=SHELF_CATS.flatMap(c=>c.rows.map(r=>({...r,cat:c.cat})));
 const d2=n=>"$"+n.toFixed(2);
+const HANDLING=3;
 function shelfMath(row,target){
   if(row.pct==null)return null;
-  const gross=(target+row.fixed)/(1-row.pct);
+  // Market-bear base + channel fees + $3 handling shown separately.
+  // Separate handling field (eBay): handling sits on top of shelf price.
+  // No field: handling is its own template line, folded into the shelf price.
+  const gross=row.handlingField?(target+row.fixed)/(1-row.pct)
+                               :(target+HANDLING+row.fixed)/(1-row.pct);
   const fee=gross*row.pct+row.fixed;
-  return {gross,fee,handling:row.handlingField||0,net:gross-fee,buyer:gross+(row.handlingField||0)};
+  const buyer=gross+(row.handlingField||0);
+  const net=buyer-fee; // includes the $3 handling
+  return {gross,fee,handling:HANDLING,net,netAfterHandling:net-HANDLING,buyer};
 }
 function exampleTable(target){
   const rows=ALL_SHELVES.filter(r=>!r.promo).map(r=>{
     const m=shelfMath(r,target);
     if(!m)return `<tr><td>${r.name}</td><td colspan="5">Fee unknown — cannot gross up yet</td></tr>`;
-    return `<tr><td>${r.name}${r.approx?" *":""}</td><td>${d2(m.gross)}</td><td>${d2(m.fee)}</td><td>${m.handling?d2(m.handling)+" field":"—"}</td><td>${d2(m.net)}</td><td>${d2(m.buyer)}</td></tr>`;
+    return `<tr><td>${r.name}${r.approx?" *":""}</td><td>${d2(target)}</td><td>${d2(m.fee)}</td><td>${d2(m.handling)}${r.handlingField?" field":" in price"}</td><td>${d2(m.buyer)}</td><td>${d2(m.netAfterHandling)}</td></tr>`;
   }).join("");
-  return `<h2 class="cat">Worked example — target net ${d2(target)}</h2>
-  <table><tr><th>Shelf</th><th>Shelf price</th><th>Fee taken</th><th>Handling</th><th>Net to us</th><th>Buyer pays before postage</th></tr>${rows}</table>`;
+  return `<h2 class="cat">Channel template example — market-bear base ${d2(target)}</h2>
+  <table><tr><th>Channel</th><th>Market-bear base</th><th>Channel fees</th><th>Handling (separate)</th><th>Shelf price buyer pays*</th><th>Net after fees + handling</th></tr>${rows}</table>`;
 }
 function renderShelves(){
   $("shelves").innerHTML=`<h2 style="margin-top:0">Shelves &amp; Lanes — how the prices add up</h2>
-  <p>Price each shelf for what that market will bear, add its fees on top, plus the $3 handling where it fits. Never under the floor — the floor is the lowest net we accept, not the starting price. Buyer pays postage on shipped shelves.</p>
-  <p class="note">Formula: shelf price = (target net + fixed fee) ÷ (1 − percentage fee). Then shelf price − fees = target net.</p>`+
-  SHELF_CATS.map(c=>`<h2 class="cat">${c.cat}</h2><table><tr><th>Shelf / lane</th><th>Fee</th><th>Handling</th><th>Postage</th></tr>`+
-    c.rows.map(r=>`<tr><td>${r.name}</td><td>${r.fee}</td><td>${r.handling}</td><td>${r.postage}</td></tr>`).join("")+"</table>").join("")+
+  <p>Every market is priced for what that market will bear, plus that channel's own fees, plus a $3 handling fee shown separately — in the channel's handling field where one exists (eBay), otherwise as its own line folded into the price. Never under the floor.</p><p><strong>Calculated shipping:</strong> every shipped listing is calculated from the packed box — length × width × height and packed weight go into the channel's shipping fields, buyer pays postage. <strong>Too big to ship = it does not ship:</strong> local pickup only, and only on channels that allow local pickup (Facebook Marketplace and our store; Shopify/Minicart pickup unverified). Shipped-only channels (eBay, Mercari, Depop, TikTok Shop, Vinted) do not get oversized items.</p>
+  <p class="note">Template: market-bear base + channel fees + $3 handling (separate) = shelf price; shelf price − fees − handling = net. *Buyer pays shelf price plus calculated postage on shipped channels.</p>`+
+  SHELF_CATS.map(c=>`<h2 class="cat">${c.cat}</h2><table><tr><th>Channel</th><th>Channel fees</th><th>Handling (separate)</th><th>Shipping / pickup</th></tr>`+
+    c.rows.map(r=>`<tr><td>${r.name}</td><td>${r.fee}</td><td>${r.handling}</td><td>${r.postage}${r.ship?"<br><span class=note>"+r.ship+"</span>":""}</td></tr>`).join("")+"</table>").join("")+
   exampleTable(10)+exampleTable(25)+
   `<p class="note">* Shopify/Minicart exact payment rates unverified — examples use the Stripe figure. TikTok Shop fee unknown, not invented. Rounding to cents may move the net by a cent. Different shelf prices for the same item are correct: each shelf's fees differ and each market bears a different price.</p>`;
 }
@@ -137,11 +147,25 @@ function renderBuildup(){
   const rows=ALL_SHELVES.filter(r=>!r.promo).map(r=>{
     const m=shelfMath(r,target);
     if(!m)return `<tr><td>${r.name}</td><td colspan="4">Fee unknown</td></tr>`;
-    return `<tr><td>${r.name}${r.approx?" *":""}</td><td>${d2(target)}</td><td>+ ${d2(m.fee)} fees${m.handling?" + "+d2(m.handling)+" handling field":""}</td><td>= ${d2(m.buyer)}</td><td>net ${d2(m.net)}</td></tr>`;
+    return `<tr><td>${r.name}${r.approx?" *":""}</td><td>${d2(target)}</td><td>${d2(m.fee)}</td><td>${d2(m.handling)}${r.handlingField?" field":" in price"}</td><td>${d2(m.buyer)}</td><td>${d2(m.netAfterHandling)}</td></tr>`;
   }).join("");
   $("buildup").innerHTML=`<h2 class="cat">Shelf price build-up for this item</h2>
-  <p class="note">Base ${d2(target)} (price, never below floor) + each shelf's fees + handling = shelf price. Guide only — saving here does not change shelf prices.</p>
-  <table><tr><th>Shelf</th><th>Base</th><th>Added on top</th><th>Shelf price</th><th>Net</th></tr>${rows}</table>`;
+  <p class="note">Market-bear base ${d2(target)} (never below floor) + channel fees + $3 handling shown separately = shelf price. Guide only — saving here does not change shelf prices.</p>
+  <table><tr><th>Channel</th><th>Market-bear base</th><th>Channel fees</th><th>Handling (separate)</th><th>Shelf price</th><th>Net</th></tr>${rows}</table>`+boxHtml();
+}
+function boxHtml(){
+  const box=($("f_box")?.value||"").trim(), wt=parseFloat($("f_weight")?.value), tooBig=$("f_toobig")?.checked;
+  const dims=box.split(/[x×*]/i).map(v=>parseFloat(v)).filter(v=>v>0);
+  let calc="";
+  if(dims.length===3){
+    const dimWt=(dims[0]*dims[1]*dims[2])/139;
+    const billable=Math.max(isNaN(wt)?0:wt,dimWt);
+    calc=`Packed box ${dims.join("×")} in${isNaN(wt)?"":", "+wt+" lb"} — dimensional weight ≈ ${dimWt.toFixed(1)} lb, billable ≈ ${billable.toFixed(1)} lb (estimate, divisor 139). Enter these in each channel's calculated-shipping fields; buyer pays postage.`;
+  } else calc="Enter the packed box (L×W×H inches) and packed weight to calculate shipping for each channel.";
+  const verdict=tooBig
+    ? "<strong>Pickup-only:</strong> this item does not ship. List only where local pickup is allowed — Facebook Marketplace and our store (Shopify/Minicart pickup unverified). Keep it off eBay, Mercari, Depop, TikTok Shop, and Vinted."
+    : "<strong>Shippable</strong> (once packed box + weight are entered and within the channel's label limits — verify per channel). Oversized/fragile items that cannot pack safely become pickup-only.";
+  return `<h2 class="cat">Calculated shipping — packed box</h2><p class="note">${calc}</p><p class="note">${verdict}</p>`;
 }
 async function load(){
   const {data,error}=await sb.from("pamela_catalog_items").select("*").order("name");
@@ -194,7 +218,7 @@ $("editForm").addEventListener("submit",async e=>{
 });
 $("add").onclick=()=>openEdit(null);
 $("shelvesBtn").onclick=()=>{renderShelves();$("shelves").classList.toggle("hidden");};
-$("f_price").oninput=renderBuildup;$("f_floor").oninput=renderBuildup;
+$("f_price").oninput=renderBuildup;$("f_floor").oninput=renderBuildup;$("f_box").oninput=renderBuildup;$("f_weight").oninput=renderBuildup;$("f_toobig").onchange=renderBuildup;
 $("search").oninput=render;$("filter").onchange=render;
 $("signin").onclick=async()=>{
   const {error}=await sb.auth.signInWithPassword({email:$("email").value.trim(),password:$("password").value});
