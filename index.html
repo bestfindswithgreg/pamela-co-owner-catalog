@@ -33,6 +33,11 @@ dialog{border:0;border-radius:12px;max-width:560px;width:94vw;max-height:92vh;ov
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 #msg{margin:10px 0;color:#7a4a21;font-weight:600}
 .hidden{display:none}
+table{width:100%;border-collapse:collapse;font-size:14px;margin:8px 0 16px}
+th,td{border:1px solid #e3d9cc;padding:6px 8px;text-align:left;vertical-align:top}
+th{background:#f3ece1}
+h2.cat{font-size:16px;margin:18px 0 4px}
+.note{font-size:13px;color:#666}
 </style></head><body>
 <header><h1>Pamela's Co-Owner Catalog</h1><span id="who"></span></header>
 <main>
@@ -50,8 +55,10 @@ dialog{border:0;border-radius:12px;max-width:560px;width:94vw;max-height:92vh;ov
 <input id="search" placeholder="Search items...">
 <select id="filter"><option value="">All statuses</option><option value="listed">Listed</option><option value="sold">Sold</option><option value="taken_down">Taken down</option></select>
 <button id="add">+ Add item</button>
+<button id="shelvesBtn" class="secondary">Shelves &amp; Lanes</button>
 <button id="signout" class="secondary">Sign out</button>
 </div>
+<section id="shelves" class="card hidden" style="margin-top:14px"></section>
 <div id="msg2"></div><div id="count"></div>
 <div class="grid" id="grid"></div>
 </section>
@@ -70,6 +77,7 @@ dialog{border:0;border-radius:12px;max-width:560px;width:94vw;max-height:92vh;ov
 <label>Photo link</label><input id="f_photo">
 <div style="margin-top:14px;display:flex;gap:8px"><button type="submit">Save changes</button>
 <button type="button" class="secondary" onclick="document.getElementById('editDlg').close()">Cancel</button></div>
+<div id="buildup"></div>
 <p style="font-size:13px;color:#666">To take an item away, set Status to Sold or Taken down. Items are never deleted. Your changes sync to the shelves automatically.</p>
 </form></dialog>
 <script>
@@ -77,6 +85,64 @@ const sb = supabase.createClient("https://qcdirzfwtwhizvfralxg.supabase.co","sb_
 let items=[], editing=null;
 const $=id=>document.getElementById(id);
 const money=c=>c==null?"—":"$"+(c/100).toFixed(2);
+// Shelf/lane categories (Dec 11, 2026). Fees on file only; unknown stays unknown.
+const SHELF_CATS=[
+ {cat:"Own store shelves — we control the shelf",rows:[
+  {name:"Store (Cloudflare + Vercel)",fee:"Stripe 2.9% + $0.30 where card payment is used",handling:"In price if charged",postage:"Buyer-paid / pickup",pct:0.029,fixed:0.30},
+  {name:"Shopify",fee:"Payment fee as configured — exact rate unverified; example uses Stripe figure",handling:"In price if charged",postage:"Buyer-paid",pct:0.029,fixed:0.30,approx:true},
+  {name:"Minicart",fee:"Payment fee as configured — exact rate unverified; example uses Stripe figure",handling:"In price if charged",postage:"Buyer-paid",pct:0.029,fixed:0.30,approx:true}]},
+ {cat:"Pickup marketplace — local, no shipping",rows:[
+  {name:"Facebook Marketplace",fee:"No seller fee",handling:"None",postage:"Pickup / meetup",pct:0,fixed:0}]},
+ {cat:"Shipped marketplaces — buyer pays postage",rows:[
+  {name:"eBay",fee:"13.6% + $0.40",handling:"$3 in Handling Cost field, buyer pays on top; no field = $3 in price",postage:"Buyer-paid",pct:0.136,fixed:0.40,handlingField:3},
+  {name:"Mercari",fee:"10%",handling:"In price if charged",postage:"Buyer-paid",pct:0.10,fixed:0},
+  {name:"Depop",fee:"0% seller fee + 3.3% + $0.45 payment",handling:"In price if charged",postage:"Buyer-paid",pct:0.033,fixed:0.45},
+  {name:"TikTok Shop",fee:"Unknown — not on file",handling:"Unknown",postage:"Buyer-paid (unverified)",pct:null,fixed:null},
+  {name:"Vinted",fee:"No seller fee",handling:"In price if charged",postage:"Buyer-paid",pct:0,fixed:0}]},
+ {cat:"Social / video promo lanes — no shelf price",rows:[
+  {name:"TikTok · Facebook · YouTube · Instagram",fee:"No seller fee on the post",handling:"—",postage:"—",pct:null,fixed:null,promo:true}]},
+ {cat:"Affiliate lane — other people's products",rows:[
+  {name:"Amazon affiliate (tag mcmp0b-20)",fee:"Commission lane, not a shelf for our items",handling:"—",postage:"—",pct:null,fixed:null,promo:true}]}
+];
+const ALL_SHELVES=SHELF_CATS.flatMap(c=>c.rows.map(r=>({...r,cat:c.cat})));
+const d2=n=>"$"+n.toFixed(2);
+function shelfMath(row,target){
+  if(row.pct==null)return null;
+  const gross=(target+row.fixed)/(1-row.pct);
+  const fee=gross*row.pct+row.fixed;
+  return {gross,fee,handling:row.handlingField||0,net:gross-fee,buyer:gross+(row.handlingField||0)};
+}
+function exampleTable(target){
+  const rows=ALL_SHELVES.filter(r=>!r.promo).map(r=>{
+    const m=shelfMath(r,target);
+    if(!m)return `<tr><td>${r.name}</td><td colspan="5">Fee unknown — cannot gross up yet</td></tr>`;
+    return `<tr><td>${r.name}${r.approx?" *":""}</td><td>${d2(m.gross)}</td><td>${d2(m.fee)}</td><td>${m.handling?d2(m.handling)+" field":"—"}</td><td>${d2(m.net)}</td><td>${d2(m.buyer)}</td></tr>`;
+  }).join("");
+  return `<h2 class="cat">Worked example — target net ${d2(target)}</h2>
+  <table><tr><th>Shelf</th><th>Shelf price</th><th>Fee taken</th><th>Handling</th><th>Net to us</th><th>Buyer pays before postage</th></tr>${rows}</table>`;
+}
+function renderShelves(){
+  $("shelves").innerHTML=`<h2 style="margin-top:0">Shelves &amp; Lanes — how the prices add up</h2>
+  <p>Price each shelf for what that market will bear, add its fees on top, plus the $3 handling where it fits. Never under the floor — the floor is the lowest net we accept, not the starting price. Buyer pays postage on shipped shelves.</p>
+  <p class="note">Formula: shelf price = (target net + fixed fee) ÷ (1 − percentage fee). Then shelf price − fees = target net.</p>`+
+  SHELF_CATS.map(c=>`<h2 class="cat">${c.cat}</h2><table><tr><th>Shelf / lane</th><th>Fee</th><th>Handling</th><th>Postage</th></tr>`+
+    c.rows.map(r=>`<tr><td>${r.name}</td><td>${r.fee}</td><td>${r.handling}</td><td>${r.postage}</td></tr>`).join("")+"</table>").join("")+
+  exampleTable(10)+exampleTable(25)+
+  `<p class="note">* Shopify/Minicart exact payment rates unverified — examples use the Stripe figure. TikTok Shop fee unknown, not invented. Rounding to cents may move the net by a cent. Different shelf prices for the same item are correct: each shelf's fees differ and each market bears a different price.</p>`;
+}
+function renderBuildup(){
+  const price=parseFloat($("f_price").value), floor=parseFloat($("f_floor").value);
+  const target=Math.max(isNaN(price)?0:price, isNaN(floor)?0:floor);
+  if(!target){$("buildup").innerHTML="";return;}
+  const rows=ALL_SHELVES.filter(r=>!r.promo).map(r=>{
+    const m=shelfMath(r,target);
+    if(!m)return `<tr><td>${r.name}</td><td colspan="4">Fee unknown</td></tr>`;
+    return `<tr><td>${r.name}${r.approx?" *":""}</td><td>${d2(target)}</td><td>+ ${d2(m.fee)} fees${m.handling?" + "+d2(m.handling)+" handling field":""}</td><td>= ${d2(m.buyer)}</td><td>net ${d2(m.net)}</td></tr>`;
+  }).join("");
+  $("buildup").innerHTML=`<h2 class="cat">Shelf price build-up for this item</h2>
+  <p class="note">Base ${d2(target)} (price, never below floor) + each shelf's fees + handling = shelf price. Guide only — saving here does not change shelf prices.</p>
+  <table><tr><th>Shelf</th><th>Base</th><th>Added on top</th><th>Shelf price</th><th>Net</th></tr>${rows}</table>`;
+}
 async function load(){
   const {data,error}=await sb.from("pamela_catalog_items").select("*").order("name");
   if(error){$("msg2").textContent="Could not load: "+error.message;return;}
@@ -105,6 +171,7 @@ window.openEdit=id=>{
   $("f_description").value=v("description");$("f_notes").value=v("notes");
   $("f_brand").value=v("brand");$("f_size").value=v("size");$("f_color").value=v("color");
   $("f_condition").value=v("condition");$("f_photo").value=v("photo_url");
+  renderBuildup();
   $("editDlg").showModal();
 };
 $("editForm").addEventListener("submit",async e=>{
@@ -121,6 +188,8 @@ $("editForm").addEventListener("submit",async e=>{
   $("editDlg").close();$("msg2").textContent="Saved. It will sync to the shelves automatically.";load();
 });
 $("add").onclick=()=>openEdit(null);
+$("shelvesBtn").onclick=()=>{renderShelves();$("shelves").classList.toggle("hidden");};
+$("f_price").oninput=renderBuildup;$("f_floor").oninput=renderBuildup;
 $("search").oninput=render;$("filter").onchange=render;
 $("signin").onclick=async()=>{
   const {error}=await sb.auth.signInWithPassword({email:$("email").value.trim(),password:$("password").value});
