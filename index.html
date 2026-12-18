@@ -49,6 +49,10 @@ th,td{border:1px solid #e3d9cc;padding:6px 8px;text-align:left;vertical-align:to
 th{background:#f3ece1}
 h2.cat{font-size:16px;margin:18px 0 4px}
 .note{font-size:13px;color:#666}
+.addbig{display:block;width:100%;padding:16px;font-size:19px;font-weight:700;margin:0 0 12px;border-radius:10px}
+#photoPreview{display:none;width:100%;max-height:260px;object-fit:contain;background:#eee;border-radius:8px;margin:6px 0}
+#choosePhoto{width:100%;padding:14px;font-size:17px;font-weight:700}
+#photoStatus{font-size:13px;color:#7a4a21;font-weight:600;margin:6px 0}
 </style></head><body>
 <header><h1>Pamela's Co-Owner Catalog</h1><span id="who"></span></header>
 <main>
@@ -62,10 +66,10 @@ h2.cat{font-size:16px;margin:18px 0 4px}
 <button id="signup" class="secondary">Create my password (first time)</button>
 </section>
 <section id="app" class="hidden">
+<button id="add" class="addbig">+ Add item</button>
 <div class="toolbar">
 <input id="search" placeholder="Search items...">
 <select id="filter" aria-label="Catalog section"><option value="listed" selected>Live items</option><option value="sold">Sold items</option><option value="taken_down">Taken down</option></select>
-<button id="add">+ Add item</button>
 <button id="shelvesBtn" class="secondary">Shelves &amp; Lanes</button>
 <button id="signout" class="secondary">Sign out</button>
 </div>
@@ -75,6 +79,7 @@ h2.cat{font-size:16px;margin:18px 0 4px}
 <div id="conflictBox"></div>
 <div id="msg2"></div><h2 id="sectionTitle" style="margin:14px 0 2px;font-size:18px">Live items</h2><div id="count"></div>
 <div class="grid" id="grid"></div>
+<button id="add2" class="addbig" style="margin-top:16px">+ Add item</button>
 </section>
 </main>
 <dialog id="editDlg"><form method="dialog" id="editForm">
@@ -88,9 +93,12 @@ h2.cat{font-size:16px;margin:18px 0 4px}
 <label>Notes</label><textarea id="f_notes" rows="2"></textarea>
 <div class="row2"><div><label>Brand</label><input id="f_brand"></div><div><label>Size</label><input id="f_size"></div></div>
 <div class="row2"><div><label>Color</label><input id="f_color"></div><div><label>Condition</label><input id="f_condition"></div></div>
-<label>Photo link</label><input id="f_photo">
-<div style="margin-top:14px;display:flex;gap:8px"><button type="submit">Save changes</button>
-<button type="button" class="secondary" onclick="document.getElementById('editDlg').close()">Cancel</button></div>
+<label>Photo</label>
+<img id="photoPreview" alt="Item photo">
+<button type="button" id="choosePhoto">Choose photo from gallery</button>
+<input type="file" id="f_photo_file" accept="image/*" class="hidden">
+<div id="photoStatus"></div>
+<label>Or paste a photo link</label><input id="f_photo" placeholder="https://...">
 <div class="row2"><div><label>Packed box L × W × H (inches)</label><input id="f_box" placeholder="e.g. 12x9x4"></div>
 <div><label>Packed weight (lb)</label><input id="f_weight" type="number" step="0.1" min="0"></div></div>
 <label><input type="checkbox" id="f_toobig" style="width:auto"> Too big / fragile to ship — local pickup only</label>
@@ -98,6 +106,8 @@ h2.cat{font-size:16px;margin:18px 0 4px}
 <div><label>Material / confidence</label><input id="f_conf" placeholder="e.g. ceramic, medium"></div></div>
 <div id="buildup"></div>
 <p style="font-size:13px;color:#666">To take an item away, set Status to Sold or Taken down. Items are never deleted. Your changes sync to the shelves automatically.</p>
+<div style="margin-top:14px;display:flex;gap:8px"><button type="submit" id="saveBtn" style="flex:2;padding:14px;font-size:17px;font-weight:700">Save changes</button>
+<button type="button" class="secondary" style="flex:1" onclick="document.getElementById('editDlg').close()">Cancel</button></div>
 </form></dialog>
 <script>
 const sb = supabase.createClient("https://qcdirzfwtwhizvfralxg.supabase.co","sb_publishable_szAYbTAQtqshJrGvIj0evg_pQoNBlG9");
@@ -394,11 +404,60 @@ window.openEdit=id=>{
   $("f_condition").value=v("condition");$("f_photo").value=v("photo_url");
   $("f_box").value=v("packed_box");$("f_weight").value=editing&&editing.packed_weight_lb!=null?editing.packed_weight_lb:"";
   $("f_toobig").checked=!!(editing&&editing.pickup_only);$("f_basis").value=v("estimate_basis");$("f_conf").value=v("material_confidence");
+  $("saveBtn").textContent=editing?"Save changes":"Save item";
+  $("photoStatus").textContent="";$("f_photo_file").value="";
+  showPhotoPreview();
   renderBuildup();
   $("editDlg").showModal();
 };
+function showPhotoPreview(){
+  const url=$("f_photo").value.trim(),img=$("photoPreview");
+  if(url){img.src=url;img.style.display="block";}else{img.removeAttribute("src");img.style.display="none";}
+}
+$("f_photo").addEventListener("input",showPhotoPreview);
+$("choosePhoto").onclick=()=>$("f_photo_file").click();
+// Gallery photo: shrink it on the phone first (fast upload, small
+// storage), upload to Pamela's photo bucket, and put the public
+// link in the photo field so shelves can use it. If the upload
+// cannot go through (offline), keep the shrunk photo with the item
+// itself so nothing is lost; it syncs with the item.
+$("f_photo_file").addEventListener("change",async()=>{
+  const file=$("f_photo_file").files[0];
+  if(!file)return;
+  const status=$("photoStatus"),save=$("saveBtn");
+  status.textContent="Adding your photo...";save.disabled=true;
+  try{
+    const bmp=await createImageBitmap(file);
+    const scale=Math.min(1,1600/Math.max(bmp.width,bmp.height));
+    const canvas=document.createElement("canvas");
+    canvas.width=Math.round(bmp.width*scale);canvas.height=Math.round(bmp.height*scale);
+    canvas.getContext("2d").drawImage(bmp,0,0,canvas.width,canvas.height);
+    const blob=await new Promise(r=>canvas.toBlob(r,"image/jpeg",0.85));
+    if(!blob)throw new Error("photo could not be read");
+    let placed=false;
+    if(navigator.onLine){
+      const path="items/"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,8)+".jpg";
+      const {error}=await sb.storage.from("pamela-catalog-photos").upload(path,blob,{contentType:"image/jpeg"});
+      if(!error){
+        $("f_photo").value=sb.storage.from("pamela-catalog-photos").getPublicUrl(path).data.publicUrl;
+        placed=true;
+      }
+    }
+    if(!placed){
+      $("f_photo").value=await new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result);fr.readAsDataURL(blob);});
+      status.textContent="Photo added. It will sync with the item.";
+    }else{
+      status.textContent="Photo added.";
+    }
+    showPhotoPreview();
+  }catch(e){
+    status.textContent="That photo did not go through. Try choosing it again.";
+  }
+  save.disabled=false;
+});
 $("editForm").addEventListener("submit",async e=>{
   e.preventDefault();
+  if(!$("f_name").value.trim()){alert("Give the item a name first.");$("f_name").focus();return;}
   const cents=id=>$(id).value===""?null:Math.round(parseFloat($(id).value)*100);
   const row={name:$("f_name").value.trim(),category:$("f_category").value.trim(),status:$("f_status").value,
     price_cents:cents("f_price"),floor_cents:cents("f_floor"),description:$("f_description").value,
@@ -427,6 +486,7 @@ $("editForm").addEventListener("submit",async e=>{
   $("editDlg").close();$("msg2").textContent="Saved. It will sync to the shelves automatically.";load();
 });
 $("add").onclick=()=>openEdit(null);
+$("add2").onclick=()=>openEdit(null);
 $("shelvesBtn").onclick=()=>{renderShelves();$("shelves").classList.toggle("hidden");};
 $("f_price").oninput=renderBuildup;$("f_floor").oninput=renderBuildup;$("f_box").oninput=renderBuildup;$("f_weight").oninput=renderBuildup;$("f_toobig").onchange=renderBuildup;$("f_basis").oninput=renderBuildup;$("f_conf").oninput=renderBuildup;
 $("search").oninput=render;$("filter").onchange=render;
