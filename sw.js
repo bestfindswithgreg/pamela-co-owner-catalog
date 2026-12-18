@@ -2,7 +2,7 @@
 // Caches: app shell + Supabase JS library + item photos she has loaded.
 // Catalog DATA is snapshotted by the page itself (localStorage) under her
 // sign-in; Supabase API/auth responses are NEVER cached here.
-const CACHE = "pamela-catalog-shell-v12";
+const CACHE = "pamela-catalog-shell-v13";
 const PHOTOS = "pamela-catalog-photos-v1";
 const PHOTO_LIMIT = 300;
 const SHELL = ["./", "./index.html", "./admin.html", "./seat.js", "./manifest.webmanifest", "./admin.webmanifest", "./favicon.ico", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/maskable-192.png", "./icons/maskable-512.png",
@@ -36,7 +36,9 @@ self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET") return;
   const url = new URL(e.request.url);
   // Supabase API/auth: straight to network, never cached.
-  if (url.hostname.endsWith(".supabase.co")) return;
+  // Public catalog photos are the one exception (cache below).
+  if (url.hostname.endsWith(".supabase.co") &&
+      !url.pathname.includes("/storage/v1/object/public/")) return;
   const isImage = e.request.destination === "image" || /\.(jpe?g|png|webp|gif)$/i.test(url.pathname);
   if (isImage && url.origin !== self.location.origin) {
     // Item photos: cache-first so viewed photos show offline.
