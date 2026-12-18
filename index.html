@@ -50,8 +50,15 @@ th{background:#f3ece1}
 h2.cat{font-size:16px;margin:18px 0 4px}
 .note{font-size:13px;color:#666}
 .addbig{display:block;width:100%;padding:16px;font-size:19px;font-weight:700;margin:0 0 12px;border-radius:10px}
-#photoPreview{display:none;width:100%;max-height:260px;object-fit:contain;background:#eee;border-radius:8px;margin:6px 0}
-#choosePhoto{width:100%;padding:14px;font-size:17px;font-weight:700}
+#photoGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px;margin:6px 0}
+.ph{position:relative;background:#eee;border-radius:8px;overflow:hidden}
+.ph img{width:100%;height:100px;object-fit:cover;display:block}
+.ph .rm{position:absolute;top:4px;right:4px;background:#b00020;color:#fff;border:none;border-radius:50%;width:28px;height:28px;font-size:16px;line-height:1;padding:0}
+.ph .lead{position:absolute;left:4px;bottom:4px;background:#7a4a21;color:#fff;font-size:11px;font-weight:700;padding:2px 7px;border-radius:8px}
+.ph .mklead{position:absolute;left:4px;bottom:4px;background:#fff;color:#7a4a21;font-size:11px;font-weight:700;padding:3px 8px;border-radius:8px;border:1px solid #7a4a21}
+#choosePhoto,#takePhoto{width:100%;padding:14px;font-size:17px;font-weight:700}
+.photoBtns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+@media(max-width:480px){.photoBtns{grid-template-columns:1fr}}
 #photoStatus{font-size:13px;color:#7a4a21;font-weight:600;margin:6px 0}
 </style></head><body>
 <header><h1>Pamela's Co-Owner Catalog</h1><span id="who"></span></header>
@@ -93,12 +100,18 @@ h2.cat{font-size:16px;margin:18px 0 4px}
 <label>Notes</label><textarea id="f_notes" rows="2"></textarea>
 <div class="row2"><div><label>Brand</label><input id="f_brand"></div><div><label>Size</label><input id="f_size"></div></div>
 <div class="row2"><div><label>Color</label><input id="f_color"></div><div><label>Condition</label><input id="f_condition"></div></div>
-<label>Photo</label>
-<img id="photoPreview" alt="Item photo">
-<button type="button" id="choosePhoto">Choose photo from gallery</button>
-<input type="file" id="f_photo_file" accept="image/*" class="hidden">
+<label>Photos</label>
+<div id="photoGrid"></div>
+<p class="note" style="margin:4px 0 8px">Add as many photos as you want. The first one is the lead photo buyers see first. Tap the red × to take one away.</p>
+<div class="photoBtns">
+<button type="button" id="choosePhoto">Upload photos from gallery</button>
+<button type="button" id="takePhoto" class="secondary">Take photo</button>
+</div>
+<input type="file" id="f_photo_file" accept="image/*" multiple class="hidden">
 <div id="photoStatus"></div>
-<label>Or paste a photo link</label><input id="f_photo" placeholder="https://...">
+<label>Or paste a photo link</label>
+<div style="display:flex;gap:8px"><input id="f_photo" placeholder="https://..." style="flex:1">
+<button type="button" id="addPhotoLink" class="secondary">Add</button></div>
 <div class="row2"><div><label>Packed box L × W × H (inches)</label><input id="f_box" placeholder="e.g. 12x9x4"></div>
 <div><label>Packed weight (lb)</label><input id="f_weight" type="number" step="0.1" min="0"></div></div>
 <label><input type="checkbox" id="f_toobig" style="width:auto"> Too big / fragile to ship — local pickup only</label>
@@ -331,7 +344,7 @@ function warmPhotos(){
   const c=navigator.connection;
   if(c&&(c.saveData||/2g/.test(c.effectiveType||"")))return;
   warming=true;
-  const urls=[...new Set(items.map(i=>i.photo_url).filter(Boolean))];
+  const urls=[...new Set(items.flatMap(i=>Array.isArray(i.photo_urls)&&i.photo_urls.length?i.photo_urls:[i.photo_url]).filter(Boolean))];
   let i=0;
   const next=()=>{
     if(i>=urls.length||!navigator.onLine){warming=false;return;}
@@ -401,68 +414,84 @@ window.openEdit=id=>{
   $("f_floor").value=editing&&editing.floor_cents!=null?editing.floor_cents/100:"";
   $("f_description").value=v("description");$("f_notes").value=v("notes");
   $("f_brand").value=v("brand");$("f_size").value=v("size");$("f_color").value=v("color");
-  $("f_condition").value=v("condition");$("f_photo").value=v("photo_url");
+  $("f_condition").value=v("condition");$("f_photo").value="";
+  editPhotos=(editing&&Array.isArray(editing.photo_urls)&&editing.photo_urls.length)?[...editing.photo_urls]
+    :(editing&&editing.photo_url?[editing.photo_url]:[]);
   $("f_box").value=v("packed_box");$("f_weight").value=editing&&editing.packed_weight_lb!=null?editing.packed_weight_lb:"";
   $("f_toobig").checked=!!(editing&&editing.pickup_only);$("f_basis").value=v("estimate_basis");$("f_conf").value=v("material_confidence");
   $("saveBtn").textContent=editing?"Save changes":"Save item";
   $("photoStatus").textContent="";$("f_photo_file").value="";
-  showPhotoPreview();
+  renderPhotoGrid();
   renderBuildup();
   $("editDlg").showModal();
 };
-function showPhotoPreview(){
-  const url=$("f_photo").value.trim(),img=$("photoPreview");
-  if(url){img.src=url;img.style.display="block";}else{img.removeAttribute("src");img.style.display="none";}
+let editPhotos=[];
+function renderPhotoGrid(){
+  $("photoGrid").innerHTML=editPhotos.map((u,i)=>`<div class="ph">
+    <img src="${u.replace(/"/g,"&quot;")}" alt="Photo ${i+1}">
+    <button type="button" class="rm" data-rm="${i}" aria-label="Remove photo ${i+1}">\u00d7</button>
+    ${i===0?'<span class="lead">Lead</span>':`<button type="button" class="mklead" data-lead="${i}">Make lead</button>`}
+  </div>`).join("")||'<p class="note">No photos yet.</p>';
+  $("photoGrid").querySelectorAll("[data-rm]").forEach(b=>b.onclick=()=>{
+    editPhotos.splice(Number(b.dataset.rm),1);renderPhotoGrid();
+    $("photoStatus").textContent=editPhotos.length+" photo"+(editPhotos.length===1?"":"s")+" on this item.";
+  });
+  $("photoGrid").querySelectorAll("[data-lead]").forEach(b=>b.onclick=()=>{
+    const i=Number(b.dataset.lead);editPhotos.unshift(editPhotos.splice(i,1)[0]);renderPhotoGrid();
+  });
 }
-$("f_photo").addEventListener("input",showPhotoPreview);
-$("choosePhoto").onclick=()=>$("f_photo_file").click();
-// Gallery photo: shrink it on the phone first (fast upload, small
-// storage), upload to Pamela's photo bucket, and put the public
-// link in the photo field so shelves can use it. If the upload
-// cannot go through (offline), keep the shrunk photo with the item
-// itself so nothing is lost; it syncs with the item.
+$("addPhotoLink").onclick=()=>{
+  const u=$("f_photo").value.trim();if(!u)return;
+  editPhotos.push(u);$("f_photo").value="";renderPhotoGrid();
+  $("photoStatus").textContent=editPhotos.length+" photo"+(editPhotos.length===1?"":"s")+" on this item.";
+};
+$("choosePhoto").onclick=()=>{const f=$("f_photo_file");f.removeAttribute("capture");f.click();};
+$("takePhoto").onclick=()=>{const f=$("f_photo_file");f.setAttribute("capture","environment");f.click();};
+// Gallery/camera photos, as many as she wants: shrink each on the
+// phone first (fast upload, small storage), upload to Pamela's
+// photo bucket, and add the public link to the item's photos so
+// shelves can use it. If an upload cannot go through (offline),
+// keep the shrunk photo with the item itself so nothing is lost;
+// it syncs with the item. Removing a photo takes it off the item.
 $("f_photo_file").addEventListener("change",async()=>{
-  const file=$("f_photo_file").files[0];
-  if(!file)return;
+  const files=[...$("f_photo_file").files];
+  if(!files.length)return;
   const status=$("photoStatus"),save=$("saveBtn");
-  status.textContent="Adding your photo...";save.disabled=true;
-  try{
-    const bmp=await createImageBitmap(file);
-    const scale=Math.min(1,1600/Math.max(bmp.width,bmp.height));
-    const canvas=document.createElement("canvas");
-    canvas.width=Math.round(bmp.width*scale);canvas.height=Math.round(bmp.height*scale);
-    canvas.getContext("2d").drawImage(bmp,0,0,canvas.width,canvas.height);
-    const blob=await new Promise(r=>canvas.toBlob(r,"image/jpeg",0.85));
-    if(!blob)throw new Error("photo could not be read");
-    let placed=false;
-    if(navigator.onLine){
-      const path="items/"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,8)+".jpg";
-      const {error}=await sb.storage.from("pamela-catalog-photos").upload(path,blob,{contentType:"image/jpeg"});
-      if(!error){
-        $("f_photo").value=sb.storage.from("pamela-catalog-photos").getPublicUrl(path).data.publicUrl;
-        placed=true;
+  save.disabled=true;
+  let added=0,failed=0;
+  for(const file of files){
+    status.textContent="Adding photo "+(added+failed+1)+" of "+files.length+"...";
+    try{
+      const bmp=await createImageBitmap(file);
+      const scale=Math.min(1,1600/Math.max(bmp.width,bmp.height));
+      const canvas=document.createElement("canvas");
+      canvas.width=Math.round(bmp.width*scale);canvas.height=Math.round(bmp.height*scale);
+      canvas.getContext("2d").drawImage(bmp,0,0,canvas.width,canvas.height);
+      const blob=await new Promise(r=>canvas.toBlob(r,"image/jpeg",0.85));
+      if(!blob)throw new Error("photo could not be read");
+      let url=null;
+      if(navigator.onLine){
+        const path="items/"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,8)+".jpg";
+        const {error}=await sb.storage.from("pamela-catalog-photos").upload(path,blob,{contentType:"image/jpeg"});
+        if(!error)url=sb.storage.from("pamela-catalog-photos").getPublicUrl(path).data.publicUrl;
       }
-    }
-    if(!placed){
-      $("f_photo").value=await new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result);fr.readAsDataURL(blob);});
-      status.textContent="Photo added. It will sync with the item.";
-    }else{
-      status.textContent="Photo added.";
-    }
-    showPhotoPreview();
-  }catch(e){
-    status.textContent="That photo did not go through. Try choosing it again.";
+      if(!url)url=await new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result);fr.readAsDataURL(blob);});
+      editPhotos.push(url);added++;renderPhotoGrid();
+    }catch(e){failed++;}
   }
-  save.disabled=false;
+  status.textContent=added+" photo"+(added===1?"":"s")+" added — "+editPhotos.length+" on this item."
+    +(failed?" "+failed+" did not go through; try those again.":"");
+  save.disabled=false;$("f_photo_file").value="";
 });
 $("editForm").addEventListener("submit",async e=>{
   e.preventDefault();
   if(!$("f_name").value.trim()){alert("Give the item a name first.");$("f_name").focus();return;}
+  const pasted=$("f_photo").value.trim();if(pasted&&!editPhotos.includes(pasted))editPhotos.push(pasted);
   const cents=id=>$(id).value===""?null:Math.round(parseFloat($(id).value)*100);
   const row={name:$("f_name").value.trim(),category:$("f_category").value.trim(),status:$("f_status").value,
     price_cents:cents("f_price"),floor_cents:cents("f_floor"),description:$("f_description").value,
     notes:$("f_notes").value,brand:$("f_brand").value,size:$("f_size").value,color:$("f_color").value,
-    condition:$("f_condition").value,photo_url:$("f_photo").value.trim(),
+    condition:$("f_condition").value,photo_url:editPhotos[0]||"",photo_urls:[...editPhotos],
     packed_box:$("f_box").value.trim(),packed_weight_lb:$("f_weight").value===""?null:parseFloat($("f_weight").value),
     pickup_only:$("f_toobig").checked,estimate_basis:$("f_basis").value,material_confidence:$("f_conf").value,
     dirty:true,updated_at:new Date().toISOString()};
