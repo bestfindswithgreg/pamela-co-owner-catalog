@@ -2,7 +2,7 @@
 // Caches: app shell + Supabase JS library + item photos she has loaded.
 // Catalog DATA is snapshotted by the page itself (localStorage) under her
 // sign-in; Supabase API/auth responses are NEVER cached here.
-const CACHE = "pamela-catalog-shell-v13";
+const CACHE = "pamela-catalog-shell-v14";
 const PHOTOS = "pamela-catalog-photos-v1";
 const PHOTO_LIMIT = 300;
 const SHELL = ["./", "./index.html", "./admin.html", "./seat.js", "./manifest.webmanifest", "./admin.webmanifest", "./favicon.ico", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/maskable-192.png", "./icons/maskable-512.png",
